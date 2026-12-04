@@ -1,0 +1,42 @@
+name: Deploy OpenThai OCR to Hugging Face Spaces
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "services/ocr/**"
+      - ".github/workflows/deploy-ocr-hf.yml"
+
+jobs:
+  sync-hf-space:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Push services/ocr to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_REPO: ${{ secrets.HF_SPACE_REPO }} # e.g. your-username/money-history-ocr
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE_REPO" ]; then
+            echo "HF_TOKEN or HF_SPACE_REPO not set yet; skipping."
+            exit 0
+          fi
+
+          python3 -m pip install --quiet huggingface_hub
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          api.upload_folder(
+              folder_path="services/ocr",
+              repo_id=os.environ["HF_SPACE_REPO"],
+              repo_type="space",
+              ignore_patterns=[".venv/*", "models/*", "__pycache__/*", "tests/*"],
+              commit_message="Sync OpenThai 2.2 OCR service from GitHub",
+          )
+          print("Synced services/ocr to Hugging Face Space successfully!")
+          PY

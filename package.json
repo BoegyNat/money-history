@@ -1,0 +1,15 @@
+{
+  "name": "money-history-monorepo",
+  "private": true,
+  "scripts": {
+    "dev:web": "pnpm --dir apps/web dev",
+    "dev:ocr": "services/ocr/.venv/Scripts/python.exe -m uvicorn app.main:app --app-dir services/ocr --host 0.0.0.0 --port 8000 --reload",
+    "build:web": "pnpm --dir apps/web build",
+    "lint:web": "pnpm --dir apps/web lint",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:generate": "pnpm --dir apps/web db:generate",
+    "db:migrate": "pnpm --dir apps/web db:migrate",
+    "db:seed": "pnpm --dir apps/web db:seed"
+  }
+}

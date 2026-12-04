@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Next.js / Build outputs
+apps/web/.next/
+apps/web/out/
+dist/
+build/
+
+# Android
+apps/android-sync/.gradle/
+apps/android-sync/local.properties
+apps/android-sync/**/build/
+*.keystore
+*.jks
+
+# Env & Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# OCR downloaded model weights (downloaded at build/runtime)
+services/ocr/models/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*

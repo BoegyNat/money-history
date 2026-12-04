@@ -1,0 +1,45 @@
+name: Build Android Companion APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "apps/android-sync/**"
+      - ".github/workflows/build-android.yml"
+  release:
+    types: [published]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android-sync
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build Installable Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Copy APK with clean filename
+        run: cp app/build/outputs/apk/debug/app-debug.apk money-history-sync.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: money-history-sync-apk
+          path: apps/android-sync/money-history-sync.apk
+          retention-days: 30

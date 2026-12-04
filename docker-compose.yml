@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: money-history-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: moneyhistory
+      POSTGRES_PASSWORD: moneyhistory_dev_password
+      POSTGRES_DB: moneyhistory
+    ports:
+      - "5439:5432"
+    volumes:
+      - money_history_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U moneyhistory -d moneyhistory"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  money_history_pgdata:
