@@ -34,18 +34,26 @@
 
 ---
 
-## ขั้นที่ 3: Deploy OpenThai 2.2 OCR บน Hugging Face Spaces (ฟรี 2 vCPU / 16 GB RAM)
+## ขั้นที่ 3: Deploy OpenThai 2.2 OCR บน Render Free Tier (ฟรี ฿0 — Singapore, ไม่ต้องผูกบัตร)
 
-1. สมัคร/ล็อกอินที่ [huggingface.co](https://huggingface.co)
-2. สร้าง Space ใหม่: **New Space** → ตั้งชื่อ เช่น `money-history-ocr` → เลือก SDK: **`Docker`** (Blank) → Hardware: **`CPU basic (2 vCPU · 16 GB RAM · Free)`**
-3. ไปที่แท็บ **Settings → Variables and secrets** ของ Space แล้วเพิ่ม **New Secret**:
-   - Name: `OCR_API_SECRET`
-   - Value: สุ่มสตริงยาว 32+ ตัวอักษร (เช่นรันใน PowerShell: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
-4. สร้าง Hugging Face Access Token (`Settings → Access Tokens → Write`) แล้วนำไปใส่ใน GitHub Repo → **Settings → Secrets and variables → Actions**:
-   - `HF_TOKEN` = Access Token ของ Hugging Face
-   - `HF_SPACE_REPO` = `<hf-username>/money-history-ocr`
-5. ไปที่แท็บ **Actions** บน GitHub → เลือก **`Deploy OpenThai OCR to Hugging Face Spaces`** → กด **Run workflow**
-6. รอ Docker Build ~2 นาที → ทดสอบเปิด `https://<hf-username>-money-history-ocr.hf.space/health` จะต้องเห็น `{"status":"ok","model":"OpenThai2.2-OCR-Text","ready":true}`
+> หมายเหตุ: ตัว OpenThai 2.2 OCR ใช้ RAM จริงเพียง **~110 MB** จึงรันบน Render Free Tier (512 MB RAM, 750 ชม./เดือน) ได้สบายมาก และเชื่อมตรงกับ GitHub Private Repo ได้เลย
+
+1. สมัคร/ล็อกอินที่ [render.com](https://render.com) ด้วยบัญชี GitHub (ฟรี ไม่ต้องใส่บัตรเครดิต)
+2. กด **New + → Web Service** → เลือก Repo `money-history`
+3. ตั้งค่าดังนี้:
+   - **Name:** `money-history-ocr`
+   - **Region:** **`Singapore (Southeast Asia)`**
+   - **Root Directory:** **`services/ocr`** *(สำคัญมาก!)*
+   - **Language / Runtime:** **`Docker`**
+   - **Instance Type:** **`Free ($0/month)`**
+4. เลื่อนลงมาที่ **Environment Variables** แล้วกด **Add Environment Variable**:
+   - Key: `OCR_API_SECRET`
+   - Value: สุ่มสตริงยาว 32+ ตัวอักษร (รันใน PowerShell: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
+5. เลื่อนลงไปที่ **Advanced → Health Check Path** ใส่ **`/health`**
+6. กด **Create Web Service** → รอ Build ประมาณ 3–5 นาที (จะดาวน์โหลดโมเดล OpenThai 2.2 ~8 MB ฝังไว้ใน Image ให้เลย)
+7. เมื่อขึ้นสถานะ **Live** ทดสอบเปิด `https://money-history-ocr.onrender.com/health` จะต้องเห็น `{"status":"ok","model":"OpenThai2.2-OCR-Text","ready":true}`
+
+*(เคล็ดลับลด Cold Start: แอปเว็บจะส่งสัญญาณปลุก Render อัตโนมัติทันทีที่คุณเปิดหน้า `/inbox` และหากอยากให้ตื่นเร็ว 0 วินาทีตลอดกลางวัน สามารถตั้งเว็บฟรี [cron-job.org](https://cron-job.org) ยิง `GET https://money-history-ocr.onrender.com/health` ทุก 14 นาที เฉพาะช่วง 07:00–23:00 น. ได้เลย ยังอยู่ในโควต้า 750 ชม./เดือน ของ Render ฟรีครับ)*
 
 ---
 
@@ -68,8 +76,8 @@
 | :--- | :--- |
 | `DATABASE_URL` | Neon Pooled Connection String จากขั้นที่ 2 |
 | `JWT_SECRET` | ค่าที่สุ่มจากขั้นที่ 4 |
-| `OCR_SERVICE_URL` | `https://<hf-username>-money-history-ocr.hf.space` |
-| `OCR_API_SECRET` | ค่าเดียวกับที่ตั้งใน Hugging Face Space ขั้นที่ 3 |
+| `OCR_SERVICE_URL` | `https://money-history-ocr.onrender.com` (URL จาก Render ขั้นที่ 3) |
+| `OCR_API_SECRET` | ค่าเดียวกับที่ตั้งใน Render ขั้นที่ 3 |
 | `CRON_SECRET` | ค่าที่สุ่มจากขั้นที่ 4 |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | `publicKey` จากขั้นที่ 4 |
 | `VAPID_PRIVATE_KEY` | `privateKey` จากขั้นที่ 4 |

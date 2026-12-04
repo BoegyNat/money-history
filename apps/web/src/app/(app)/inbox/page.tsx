@@ -125,6 +125,8 @@ export default function SlipInboxPage() {
     fetch("/api/categories")
       .then((r) => r.json())
       .then((d) => setCategories(d.categories ?? []));
+    // Quietly wake Render Free Tier OCR worker while user browses or picks slips
+    fetch("/api/slips/warmup").catch(() => {});
   }, []);
 
   const loadSlips = useCallback(async () => {

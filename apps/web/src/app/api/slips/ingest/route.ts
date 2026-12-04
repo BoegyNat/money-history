@@ -109,7 +109,7 @@ export async function POST(request: Request) {
         method: "POST",
         headers: { "X-OCR-Secret": ocrSecret },
         body: forwardForm,
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(55_000),
       });
     } catch (err) {
       console.error("OCR service unreachable:", err);
