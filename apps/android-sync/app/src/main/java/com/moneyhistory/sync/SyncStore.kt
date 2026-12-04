@@ -51,7 +51,7 @@ class SyncStore(context: Context) {
         val existing = (prefs.getStringSet("uploaded_ids", emptySet()) ?: emptySet()).toMutableSet()
         existing.add(mediaId)
         // Keep last 2000 IDs bounded
-        val bounded = if (existing.size > 2000) existing.takeLast(1500).toSet() else existing
+        val bounded = if (existing.size > 2000) existing.toList().takeLast(1500).toSet() else existing
         prefs.edit().putStringSet("uploaded_ids", bounded).apply()
     }
 
