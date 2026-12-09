@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, count, desc, eq, gte, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lte, sql } from "drizzle-orm";
 import {
   db,
   budgets,
@@ -12,6 +12,7 @@ import {
 } from "@/db";
 import { getRequestUser } from "@/lib/auth";
 import { getLocalDateString, shiftMonthKey } from "@/lib/constants";
+import { getCurrentMonthKey } from "@/lib/utils";
 
 type PeriodType = "day" | "month" | "year";
 
@@ -26,18 +27,21 @@ function getPeriodRange(period: PeriodType, dateStr: string) {
       to: dateStr,
       prevFrom: prevStr,
       prevTo: prevStr,
-      monthKey: dateStr.slice(0, 7),
+      budgetMonthKey: dateStr.slice(0, 7),
     };
   }
 
   if (period === "year") {
     const prevY = y - 1;
+    const now = new Date();
+    const budgetMonthKey =
+      y === now.getFullYear() ? getCurrentMonthKey(now) : `${y}-12`;
     return {
       from: `${y}-01-01`,
       to: `${y}-12-31`,
       prevFrom: `${prevY}-01-01`,
       prevTo: `${prevY}-12-31`,
-      monthKey: null,
+      budgetMonthKey,
     };
   }
 
@@ -53,7 +57,7 @@ function getPeriodRange(period: PeriodType, dateStr: string) {
     to: `${mk}-${String(lastDay).padStart(2, "0")}`,
     prevFrom: `${prevMk}-01`,
     prevTo: `${prevMk}-${String(prevLastDay).padStart(2, "0")}`,
-    monthKey: mk,
+    budgetMonthKey: mk,
   };
 }
 
@@ -79,6 +83,10 @@ export async function GET(request: Request) {
       : getLocalDateString();
 
   const range = getPeriodRange(period, dateStr);
+  const [by, bm] = range.budgetMonthKey.split("-").map(Number);
+  const budgetDaysInMonth = new Date(by, bm, 0).getDate();
+  const budgetMonthFrom = `${range.budgetMonthKey}-01`;
+  const budgetMonthTo = `${range.budgetMonthKey}-${String(budgetDaysInMonth).padStart(2, "0")}`;
 
   const [
     periodTxs,
@@ -87,6 +95,8 @@ export async function GET(request: Request) {
     pendingReimbRows,
     pendingSlipsRows,
     monthBudgetRows,
+    activeExpenseCats,
+    budgetMonthSpendRows,
   ] = await Promise.all([
     db
       .select({
@@ -137,9 +147,31 @@ export async function GET(request: Request) {
       .select({ total: count() })
       .from(slipInbox)
       .where(eq(slipInbox.status, "PENDING_REVIEW")),
-    range.monthKey
-      ? db.select().from(budgets).where(eq(budgets.monthKey, range.monthKey))
-      : Promise.resolve([]),
+    db
+      .select()
+      .from(budgets)
+      .where(eq(budgets.monthKey, range.budgetMonthKey)),
+    db
+      .select()
+      .from(categories)
+      .where(
+        and(eq(categories.type, "EXPENSE"), eq(categories.isArchived, false))
+      )
+      .orderBy(asc(categories.sortOrder), asc(categories.name)),
+    db
+      .select({
+        categoryId: transactions.categoryId,
+        spent: sql<string>`coalesce(sum(${transactions.amount}), 0)`,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.type, "EXPENSE"),
+          gte(transactions.txDate, budgetMonthFrom),
+          lte(transactions.txDate, budgetMonthTo)
+        )
+      )
+      .groupBy(transactions.categoryId),
   ]);
 
   let totalIncome = 0;
@@ -231,10 +263,115 @@ export async function GET(request: Request) {
     0
   );
 
+  // Build Monthly Budget Health & Per-Category Pace Overview
   const budgetLimitByCat = new Map<string, number>();
+  let explicitOverallLimit: number | null = null;
   for (const b of monthBudgetRows) {
-    if (b.categoryId) budgetLimitByCat.set(b.categoryId, Number(b.limitAmount));
+    if (b.categoryId === null) explicitOverallLimit = Number(b.limitAmount);
+    else budgetLimitByCat.set(b.categoryId, Number(b.limitAmount));
   }
+
+  const budgetMonthSpentByCat = new Map<string, number>();
+  let budgetMonthTotalSpent = 0;
+  for (const row of budgetMonthSpendRows) {
+    const val = Number(row.spent);
+    budgetMonthTotalSpent += val;
+    if (row.categoryId) budgetMonthSpentByCat.set(row.categoryId, val);
+  }
+
+  const budgetCategories = activeExpenseCats
+    .map((cat) => {
+      const limit = budgetLimitByCat.get(cat.id) ?? 0;
+      const spent = budgetMonthSpentByCat.get(cat.id) ?? 0;
+      const usedPercent =
+        limit > 0 ? Math.round((spent / limit) * 1000) / 10 : 0;
+      const status: "UNSET" | "SAFE" | "WARNING" | "OVER" =
+        limit <= 0
+          ? "UNSET"
+          : usedPercent >= 100
+            ? "OVER"
+            : usedPercent >= 80
+              ? "WARNING"
+              : "SAFE";
+      return {
+        categoryId: cat.id,
+        name: cat.name,
+        icon: cat.icon,
+        color: cat.color,
+        limitAmount: Number(limit.toFixed(2)),
+        spentAmount: Number(spent.toFixed(2)),
+        remainingAmount: Number((limit - spent).toFixed(2)),
+        usedPercent,
+        status,
+      };
+    })
+    .filter((c) => c.limitAmount > 0)
+    .sort((a, b) => b.usedPercent - a.usedPercent || b.spentAmount - a.spentAmount);
+
+  const sumCategoryLimits = budgetCategories.reduce(
+    (acc, c) => acc + c.limitAmount,
+    0
+  );
+  const overallLimit = explicitOverallLimit ?? sumCategoryLimits;
+  const overallRemaining = Number((overallLimit - budgetMonthTotalSpent).toFixed(2));
+  const overallPct =
+    overallLimit > 0
+      ? Math.round((budgetMonthTotalSpent / overallLimit) * 1000) / 10
+      : 0;
+  const overallStatus: "UNSET" | "SAFE" | "WARNING" | "OVER" =
+    overallLimit <= 0
+      ? "UNSET"
+      : overallPct >= 100
+        ? "OVER"
+        : overallPct >= 80
+          ? "WARNING"
+          : "SAFE";
+
+  // Pace calculation (Bangkok ICT time)
+  const nowIct = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const currentIctMonth = `${nowIct.getUTCFullYear()}-${String(nowIct.getUTCMonth() + 1).padStart(2, "0")}`;
+  const currentIctDay = nowIct.getUTCDate();
+
+  let currentDayOfMonth = budgetDaysInMonth;
+  let remainingDays = 0;
+  if (range.budgetMonthKey === currentIctMonth) {
+    currentDayOfMonth = Math.min(currentIctDay, budgetDaysInMonth);
+    remainingDays = Math.max(1, budgetDaysInMonth - currentDayOfMonth + 1);
+  } else if (range.budgetMonthKey > currentIctMonth) {
+    currentDayOfMonth = 0;
+    remainingDays = budgetDaysInMonth;
+  }
+
+  const pacePct =
+    budgetDaysInMonth > 0
+      ? Math.round((currentDayOfMonth / budgetDaysInMonth) * 1000) / 10
+      : 0;
+  const dailySafeAllowance =
+    remainingDays > 0 && overallLimit > 0
+      ? Number((Math.max(0, overallRemaining) / remainingDays).toFixed(2))
+      : 0;
+
+  const budgetOverview = {
+    monthKey: range.budgetMonthKey,
+    daysInMonth: budgetDaysInMonth,
+    currentDayOfMonth,
+    pacePct,
+    remainingDays,
+    dailySafeAllowance,
+    hasExplicitOverallLimit: explicitOverallLimit !== null,
+    overallLimit: Number(overallLimit.toFixed(2)),
+    overallSpent: Number(budgetMonthTotalSpent.toFixed(2)),
+    overallRemaining,
+    overallPct,
+    overallStatus,
+    counts: {
+      total: budgetCategories.length,
+      over: budgetCategories.filter((c) => c.status === "OVER").length,
+      warning: budgetCategories.filter((c) => c.status === "WARNING").length,
+      safe: budgetCategories.filter((c) => c.status === "SAFE").length,
+    },
+    categories: budgetCategories,
+  };
 
   const categoryBreakdown = Array.from(catTotals.values())
     .sort((a, b) => b.amount - a.amount)
@@ -300,6 +437,7 @@ export async function GET(request: Request) {
       incomeChangePct: pctChange(totalIncome, prevIncome),
       expenseChangePct: pctChange(totalExpense, prevExpense),
     },
+    budgetOverview,
     categoryBreakdown,
     personBreakdown,
     accountBreakdown,

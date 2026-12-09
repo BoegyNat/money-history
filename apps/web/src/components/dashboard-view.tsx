@@ -32,6 +32,10 @@ import {
 } from "lucide-react";
 import { CategoryIcon } from "@/components/category-icon";
 import {
+  BudgetOverviewCard,
+  type BudgetOverviewDTO,
+} from "@/components/budget-overview-card";
+import {
   TransactionDrawer,
   type CategoryDTO,
 } from "@/components/transaction-drawer";
@@ -64,6 +68,7 @@ interface SummaryResponse {
     incomeChangePct: number | null;
     expenseChangePct: number | null;
   };
+  budgetOverview?: BudgetOverviewDTO;
   categoryBreakdown: Array<{
     categoryId: string;
     name: string;
@@ -444,6 +449,13 @@ export function DashboardView({
           </div>
         )}
       </section>
+
+      {/* Monthly Budget Health & Per-Category Pace Graphic */}
+      <BudgetOverviewCard
+        budget={summary?.budgetOverview}
+        loading={loading}
+        onCopiedPrevious={() => void loadDashboard()}
+      />
 
       {/* Main Analytics Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

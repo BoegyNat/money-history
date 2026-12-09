@@ -44,9 +44,14 @@ export async function GET(request: Request) {
   ]);
 
   const balanceByGoal = new Map<string, number>();
+  const ledgerCountByGoal = new Map<string, number>();
   const monthNetByGoal = new Map<string, number>();
   const monthDepositByGoal = new Map<string, number>();
   const monthWithdrawByGoal = new Map<string, number>();
+
+  let allTimeTotalBalance = 0;
+  let allMonthDeposited = 0;
+  let allMonthWithdrawn = 0;
 
   for (const entry of ledgerRows) {
     const amt = Number(entry.amount);
@@ -54,9 +59,15 @@ export async function GET(request: Request) {
       entry.entryType === "DEPOSIT" || entry.entryType === "ROLLOVER_IN";
     const signed = isAdd ? amt : -amt;
 
+    allTimeTotalBalance += signed;
+
     balanceByGoal.set(
       entry.goalId,
       (balanceByGoal.get(entry.goalId) ?? 0) + signed
+    );
+    ledgerCountByGoal.set(
+      entry.goalId,
+      (ledgerCountByGoal.get(entry.goalId) ?? 0) + 1
     );
 
     if (entry.monthKey === monthKey) {
@@ -65,11 +76,13 @@ export async function GET(request: Request) {
         (monthNetByGoal.get(entry.goalId) ?? 0) + signed
       );
       if (isAdd) {
+        allMonthDeposited += amt;
         monthDepositByGoal.set(
           entry.goalId,
           (monthDepositByGoal.get(entry.goalId) ?? 0) + amt
         );
       } else {
+        allMonthWithdrawn += amt;
         monthWithdrawByGoal.set(
           entry.goalId,
           (monthWithdrawByGoal.get(entry.goalId) ?? 0) + amt
@@ -99,6 +112,7 @@ export async function GET(request: Request) {
     return {
       ...g,
       balance,
+      ledgerCount: ledgerCountByGoal.get(g.id) ?? 0,
       targetAmountNum: targetAmt,
       monthlyTarget,
       monthNet,
@@ -108,9 +122,9 @@ export async function GET(request: Request) {
     };
   });
 
-  const totalBalance = Number(
-    enrichedGoals.reduce((acc, g) => acc + g.balance, 0).toFixed(2)
-  );
+  // Include archived goals' ledger history in overall Dime balance & monthly totals
+  // so archiving a goal preserves real Dime totals across /savings and Dashboard.
+  const totalBalance = Number(allTimeTotalBalance.toFixed(2));
   const sumGoalMonthlyTargets = enrichedGoals.reduce(
     (acc, g) => acc + g.monthlyTarget,
     0
@@ -118,12 +132,8 @@ export async function GET(request: Request) {
   const totalMonthlyTarget = Number(
     (explicitTotalTarget ?? sumGoalMonthlyTargets).toFixed(2)
   );
-  const totalMonthDeposited = Number(
-    enrichedGoals.reduce((acc, g) => acc + g.monthDeposited, 0).toFixed(2)
-  );
-  const totalMonthWithdrawn = Number(
-    enrichedGoals.reduce((acc, g) => acc + g.monthWithdrawn, 0).toFixed(2)
-  );
+  const totalMonthDeposited = Number(allMonthDeposited.toFixed(2));
+  const totalMonthWithdrawn = Number(allMonthWithdrawn.toFixed(2));
   const totalMonthNet = Number(
     (totalMonthDeposited - totalMonthWithdrawn).toFixed(2)
   );

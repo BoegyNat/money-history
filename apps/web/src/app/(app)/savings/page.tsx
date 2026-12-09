@@ -32,6 +32,7 @@ interface SavingsGoalDTO {
   icon: string;
   color: string;
   balance: number;
+  ledgerCount: number;
   targetAmountNum: number | null;
   monthlyTarget: number;
   monthNet: number;
@@ -129,6 +130,27 @@ export default function SavingsPage() {
   const [newGoalColor, setNewGoalColor] = useState<string>(CATEGORY_COLORS[2]);
   const [newGoalIcon, setNewGoalIcon] = useState("PiggyBank");
   const [goalSaving, setGoalSaving] = useState(false);
+
+  // Edit Goal inline panel
+  const [editingGoal, setEditingGoal] = useState<SavingsGoalDTO | null>(null);
+  const [editGoalName, setEditGoalName] = useState("");
+  const [editGoalTarget, setEditGoalTarget] = useState("");
+  const [editGoalMonthly, setEditGoalMonthly] = useState("");
+  const [editGoalColor, setEditGoalColor] = useState<string>(CATEGORY_COLORS[0]);
+  const [editGoalIcon, setEditGoalIcon] = useState("PiggyBank");
+  const [editGoalPrimary, setEditGoalPrimary] = useState(false);
+  const [editGoalSaving, setEditGoalSaving] = useState(false);
+  const [editGoalError, setEditGoalError] = useState<string | null>(null);
+
+  // Smart Safe-Delete Goal panel
+  const [deletingGoal, setDeletingGoal] = useState<SavingsGoalDTO | null>(null);
+  const [deleteMode, setDeleteMode] = useState<"archive" | "transfer" | "purge">(
+    "archive"
+  );
+  const [transferToGoalId, setTransferToGoalId] = useState("");
+  const [deleteGoalBusy, setDeleteGoalBusy] = useState(false);
+  const [deleteGoalError, setDeleteGoalError] = useState<string | null>(null);
+  const [goalFeedback, setGoalFeedback] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -281,10 +303,107 @@ export default function SavingsPage() {
         setNewGoalTarget("");
         setNewGoalMonthly("");
         setShowAddGoal(false);
+        setGoalFeedback("สร้างเป้าหมายการออมใหม่เรียบร้อยแล้ว");
         await loadAll();
       }
     } finally {
       setGoalSaving(false);
+    }
+  }
+
+  function openEditGoal(goal: SavingsGoalDTO) {
+    setShowAddGoal(false);
+    setDeletingGoal(null);
+    setGoalFeedback(null);
+    setEditGoalError(null);
+    setEditingGoal(goal);
+    setEditGoalName(goal.name);
+    setEditGoalTarget(goal.targetAmountNum ? String(goal.targetAmountNum) : "");
+    setEditGoalMonthly(String(goal.monthlyTarget ?? 0));
+    setEditGoalColor(goal.color);
+    setEditGoalIcon(goal.icon);
+    setEditGoalPrimary(goal.isPrimary);
+  }
+
+  async function handleSaveEditGoal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingGoal || !editGoalName.trim()) return;
+    setEditGoalSaving(true);
+    setEditGoalError(null);
+    try {
+      const res = await fetch(`/api/savings/goals/${editingGoal.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editGoalName.trim(),
+          icon: editGoalIcon,
+          color: editGoalColor,
+          targetAmount: editGoalTarget ? parseFloat(editGoalTarget) : 0,
+          defaultMonthlyTarget: editGoalMonthly
+            ? parseFloat(editGoalMonthly)
+            : 0,
+          isPrimary: editGoalPrimary ? true : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setEditGoalError(data.error || "ไม่สามารถบันทึกการแก้ไขได้");
+        return;
+      }
+      const savedName = editGoalName.trim();
+      setEditingGoal(null);
+      setGoalFeedback(`บันทึกการแก้ไขเป้าหมาย "${savedName}" เรียบร้อยแล้ว`);
+      await loadAll();
+    } finally {
+      setEditGoalSaving(false);
+    }
+  }
+
+  function openDeleteGoal(goal: SavingsGoalDTO) {
+    setShowAddGoal(false);
+    setEditingGoal(null);
+    setGoalFeedback(null);
+    setDeleteGoalError(null);
+    setDeletingGoal(goal);
+    setDeleteMode("archive");
+    const others = goals.filter((g) => g.id !== goal.id);
+    setTransferToGoalId(others[0]?.id ?? "");
+  }
+
+  async function handleConfirmDeleteGoal() {
+    if (!deletingGoal) return;
+    setDeleteGoalBusy(true);
+    setDeleteGoalError(null);
+    try {
+      const modeToSend =
+        deletingGoal.ledgerCount === 0 ? "delete" : deleteMode;
+      const res = await fetch(`/api/savings/goals/${deletingGoal.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: modeToSend,
+          transferToGoalId:
+            modeToSend === "transfer" ? transferToGoalId : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDeleteGoalError(data.error || "ไม่สามารถลบเป้าหมายการออมได้");
+        return;
+      }
+      const removedName = deletingGoal.name;
+      if (goalFilter === deletingGoal.id) setGoalFilter("ALL");
+      setDeletingGoal(null);
+      setGoalFeedback(
+        modeToSend === "archive"
+          ? `ซ่อนเป้าหมาย "${removedName}" แล้ว (ประวัติและยอดรวม Dime ยังอยู่ครบ)`
+          : modeToSend === "transfer"
+            ? `ย้ายประวัติและลบเป้าหมาย "${removedName}" เรียบร้อยแล้ว`
+            : `ลบเป้าหมาย "${removedName}" เรียบร้อยแล้ว`
+      );
+      await loadAll();
+    } finally {
+      setDeleteGoalBusy(false);
     }
   }
 
@@ -714,13 +833,342 @@ export default function SavingsPage() {
           </h2>
           <button
             type="button"
-            onClick={() => setShowAddGoal((s) => !s)}
+            onClick={() => {
+              setEditingGoal(null);
+              setDeletingGoal(null);
+              setShowAddGoal((s) => !s);
+            }}
             className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             เพิ่มเป้าหมายย่อย
           </button>
         </div>
+
+        {goalFeedback && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200"
+          >
+            <span>{goalFeedback}</span>
+            <button
+              type="button"
+              onClick={() => setGoalFeedback(null)}
+              aria-label="ปิดข้อความ"
+              className="text-emerald-700 dark:text-emerald-300 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {/* Inline Edit Goal Panel */}
+        {editingGoal && (
+          <form
+            onSubmit={handleSaveEditGoal}
+            className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-emerald-500/70 p-5 space-y-4 animate-fade-in"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                แก้ไขเป้าหมาย: {editingGoal.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingGoal(null)}
+                aria-label="ปิดฟอร์มแก้ไข"
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label
+                  htmlFor="eg-name"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+                >
+                  ชื่อเป้าหมาย
+                </label>
+                <input
+                  id="eg-name"
+                  type="text"
+                  required
+                  value={editGoalName}
+                  onChange={(e) => setEditGoalName(e.target.value)}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="eg-target"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+                >
+                  เป้าสะสมรวม (บาท - ใส่ 0 หากไม่ตั้ง)
+                </label>
+                <input
+                  id="eg-target"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  value={editGoalTarget}
+                  onChange={(e) => setEditGoalTarget(e.target.value)}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm tabular-nums"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="eg-monthly"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+                >
+                  เป้าออมต่อเดือน (บาท)
+                </label>
+                <input
+                  id="eg-monthly"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  value={editGoalMonthly}
+                  onChange={(e) => setEditGoalMonthly(e.target.value)}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {GOAL_ICONS.map((ic) => (
+                  <button
+                    key={ic}
+                    type="button"
+                    onClick={() => setEditGoalIcon(ic)}
+                    aria-label={`เลือกไอคอน ${ic}`}
+                    className={cn(
+                      "h-9 w-9 rounded-lg border flex items-center justify-center cursor-pointer",
+                      editGoalIcon === ic
+                        ? "border-transparent text-white"
+                        : "border-slate-200 dark:border-slate-700 text-slate-500"
+                    )}
+                    style={
+                      editGoalIcon === ic
+                        ? { backgroundColor: editGoalColor }
+                        : undefined
+                    }
+                  >
+                    <CategoryIcon name={ic} className="h-4 w-4" />
+                  </button>
+                ))}
+                <span className="mx-1 text-slate-300">|</span>
+                {CATEGORY_COLORS.slice(0, 8).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setEditGoalColor(c)}
+                    aria-label={`เลือกสี ${c}`}
+                    className={cn(
+                      "h-6 w-6 rounded-md cursor-pointer",
+                      editGoalColor === c &&
+                        "ring-2 ring-offset-1 ring-slate-900 dark:ring-white"
+                    )}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+
+              {!editingGoal.isPrimary && (
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editGoalPrimary}
+                    onChange={(e) => setEditGoalPrimary(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-600 rounded"
+                  />
+                  ตั้งเป็นกระปุกออมหลัก
+                </label>
+              )}
+            </div>
+
+            {editGoalError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300"
+              >
+                {editGoalError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingGoal(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                disabled={editGoalSaving}
+                className="min-h-[40px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {editGoalSaving && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                )}
+                บันทึกการแก้ไข
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Smart Safe-Delete Goal Confirmation Panel */}
+        {deletingGoal && (
+          <div
+            role="alertdialog"
+            aria-labelledby="del-goal-heading"
+            className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-rose-500/70 p-5 space-y-4 animate-fade-in"
+          >
+            <div className="flex items-center justify-between">
+              <h3
+                id="del-goal-heading"
+                className="text-sm font-bold text-rose-600 dark:text-rose-400"
+              >
+                ลบเป้าหมาย &ldquo;{deletingGoal.name}&rdquo;
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeletingGoal(null)}
+                aria-label="ปิดกล่องยืนยัน"
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {goals.length <= 1 ? (
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                ไม่สามารถลบได้ เนื่องจากต้องมีเป้าหมายการออมอย่างน้อย 1 กระปุกในระบบ
+              </p>
+            ) : deletingGoal.ledgerCount === 0 ? (
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                กระปุกนี้ยังไม่มีประวัติการฝาก-ถอน (0 รายการ) สามารถลบออกจากระบบได้ทันทีอย่างปลอดภัย
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  กระปุกนี้มีประวัติฝาก-ถอนอยู่{" "}
+                  <strong className="tabular-nums">{deletingGoal.ledgerCount} รายการ</strong>{" "}
+                  (ยอดสะสม{" "}
+                  <strong className="tabular-nums">
+                    {formatBaht(deletingGoal.balance)}
+                  </strong>
+                  ) กรุณาเลือกวิธีจัดการข้อมูลเดิม:
+                </p>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="delGoalMode"
+                    checked={deleteMode === "archive"}
+                    onChange={() => setDeleteMode("archive")}
+                    className="mt-0.5 accent-emerald-600"
+                  />
+                  <div className="text-xs">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      ซ่อนกระปุก (Archive) — แนะนำ
+                    </div>
+                    <div className="text-slate-500 mt-0.5">
+                      เก็บประวัติฝาก-ถอนและยอดออมรวมใน Dime ครบทุกบาท แต่ไม่แสดงกระปุกนี้บนหน้าหลัก
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="delGoalMode"
+                    checked={deleteMode === "transfer"}
+                    onChange={() => setDeleteMode("transfer")}
+                    className="mt-0.5 accent-emerald-600"
+                  />
+                  <div className="text-xs flex-1">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      ย้ายประวัติทั้งหมดไปกระปุกอื่น แล้วลบกระปุกนี้
+                    </div>
+                    <div className="text-slate-500 mt-0.5">
+                      ยอดเงินและประวัติทั้งหมดจะย้ายไปรวมกับกระปุกปลายทาง (ยอดรวม Dime ไม่หาย):
+                    </div>
+                    <select
+                      value={transferToGoalId}
+                      onChange={(e) => {
+                        setDeleteMode("transfer");
+                        setTransferToGoalId(e.target.value);
+                      }}
+                      aria-label="เลือกกระปุกปลายทาง"
+                      className="mt-2 w-full sm:w-64 min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
+                    >
+                      {goals
+                        .filter((g) => g.id !== deletingGoal.id)
+                        .map((other) => (
+                          <option key={other.id} value={other.id}>
+                            {other.name} ({formatBaht(other.balance)})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-rose-950/20 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="delGoalMode"
+                    checked={deleteMode === "purge"}
+                    onChange={() => setDeleteMode("purge")}
+                    className="mt-0.5 accent-rose-600"
+                  />
+                  <div className="text-xs">
+                    <div className="font-bold text-rose-700 dark:text-rose-300">
+                      ลบถาวรพร้อมประวัติฝาก-ถอนทั้งหมดในกระปุกนี้
+                    </div>
+                    <div className="text-slate-500 mt-0.5">
+                      เหมาะสำหรับกระปุกที่สร้างผิด/ทดสอบ — ยอดออมรวม Dime จะลดลงตามยอดของกระปุกนี้
+                    </div>
+                  </div>
+                </label>
+              </div>
+            )}
+
+            {deleteGoalError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300"
+              >
+                {deleteGoalError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingGoal(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              {goals.length > 1 && (
+                <button
+                  type="button"
+                  disabled={deleteGoalBusy}
+                  onClick={() => void handleConfirmDeleteGoal()}
+                  className="min-h-[40px] px-5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {deleteGoalBusy && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  )}
+                  ยืนยันดำเนินการ
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {showAddGoal && (
           <form
@@ -847,13 +1295,41 @@ export default function SavingsPage() {
                     <CategoryIcon name={g.icon} className="h-4 w-4" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                      {g.name}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                        {g.name}
+                      </span>
+                      {g.isPrimary && (
+                        <span className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] font-semibold shrink-0">
+                          หลัก
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-400 tabular-nums">
-                      เดือนนี้ {formatBaht(g.monthNet, true)}
+                      เดือนนี้ {formatBaht(g.monthNet, true)} · {g.ledgerCount} รายการ
                     </div>
                   </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEditGoal(g)}
+                    aria-label={`แก้ไขเป้าหมาย ${g.name}`}
+                    title="แก้ไขเป้าหมาย"
+                    className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDeleteGoal(g)}
+                    aria-label={`ลบเป้าหมาย ${g.name}`}
+                    title="ลบเป้าหมาย"
+                    className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
 
