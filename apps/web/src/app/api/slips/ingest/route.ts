@@ -112,21 +112,66 @@ export async function POST(request: Request) {
         signal: AbortSignal.timeout(55_000),
       });
     } catch (err) {
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === "TimeoutError" || err.name === "AbortError");
       console.error("OCR service unreachable:", err);
       return NextResponse.json(
         {
-          error:
-            "ไม่สามารถเชื่อมต่อระบบ OpenThai OCR ได้ในขณะนี้ (กำลังปลุกเซิร์ฟเวอร์ หรือยังไม่ได้เปิด OCR Service)",
+          code: isTimeout ? "OCR_TIMEOUT" : "OCR_UNREACHABLE",
+          error: isTimeout
+            ? "เซิร์ฟเวอร์ OCR กำลังปลุกเครื่องใช้เวลานานกว่าปกติ (Timeout) กรุณารอ 15–30 วินาทีแล้วลองใหม่"
+            : "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ OpenThai OCR ได้ในขณะนี้ (อาจกำลังปลุกเครื่องหรือขัดข้องชั่วคราว)",
         },
         { status: 503 }
       );
     }
 
     if (!ocrRes.ok) {
-      const detail = await ocrRes.text().catch(() => "");
-      console.error("OCR service error:", ocrRes.status, detail);
+      const rawDetail = await ocrRes.text().catch(() => "");
+      const compactDetail = rawDetail.replace(/\s+/g, " ").slice(0, 240);
+      console.error("OCR service error:", ocrRes.status, compactDetail);
+
+      if (ocrRes.status === 401) {
+        return NextResponse.json(
+          {
+            code: "OCR_AUTH_MISMATCH",
+            upstreamStatus: 401,
+            error:
+              "รหัสเชื่อมต่อ OCR (OCR_API_SECRET) ไม่ตรงกัน กรุณาตรวจสอบค่าตั้งค่าบน Vercel และ Render",
+          },
+          { status: 502 }
+        );
+      }
+
+      if (ocrRes.status === 502 || ocrRes.status === 503 || ocrRes.status === 504) {
+        return NextResponse.json(
+          {
+            code: "OCR_UPSTREAM_UNAVAILABLE",
+            upstreamStatus: ocrRes.status,
+            error: `เซิร์ฟเวอร์ OCR (Render) ขัดข้องหรือกำลังปลุกเครื่องชั่วคราว (HTTP ${ocrRes.status}) — สลิปของคุณไม่ได้เสีย กรุณารอสักครู่แล้วลองใหม่`,
+          },
+          { status: 503 }
+        );
+      }
+
+      if (ocrRes.status === 400 || ocrRes.status === 413) {
+        return NextResponse.json(
+          {
+            code: "OCR_INVALID_IMAGE",
+            upstreamStatus: ocrRes.status,
+            error: "ไฟล์รูปสลิปไม่ถูกต้องหรือมีขนาดใหญ่เกินไป",
+          },
+          { status: ocrRes.status }
+        );
+      }
+
       return NextResponse.json(
-        { error: "ระบบ OCR ไม่สามารถอ่านรูปสลิปนี้ได้" },
+        {
+          code: "OCR_INTERNAL_ERROR",
+          upstreamStatus: ocrRes.status,
+          error: `ระบบ OCR เกิดข้อผิดพลาดระหว่างประมวลผล (HTTP ${ocrRes.status})`,
+        },
         { status: 502 }
       );
     }

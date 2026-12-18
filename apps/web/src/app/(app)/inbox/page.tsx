@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Upload,
   Check,
@@ -13,6 +14,9 @@ import {
   ChevronUp,
   AlertTriangle,
   CopyCheck,
+  RefreshCw,
+  ExternalLink,
+  PenLine,
 } from "lucide-react";
 import {
   ACCOUNT_OPTIONS,
@@ -69,6 +73,13 @@ interface BatchProgress {
   errors: string[];
 }
 
+interface OcrHealthState {
+  status: "CHECKING" | "READY" | "WAKING" | "DOWN" | "UNREACHABLE";
+  message: string;
+  httpStatus?: number;
+  latencyMs?: number;
+}
+
 async function compressSlipImage(file: File): Promise<File> {
   // Keep small images untouched; resize large phone screenshots > 1280px wide
   if (file.size < 350_000) return file;
@@ -120,14 +131,53 @@ export default function SlipInboxPage() {
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [progress, setProgress] = useState<BatchProgress | null>(null);
+  const [ocrHealth, setOcrHealth] = useState<OcrHealthState>({
+    status: "CHECKING",
+    message: "กำลังตรวจสอบ/ปลุกเซิร์ฟเวอร์ OpenThai 2.2 OCR...",
+  });
+
+  const checkOcrHealth = useCallback(async () => {
+    setOcrHealth((prev) => ({
+      ...prev,
+      status: "CHECKING",
+      message: "กำลังตรวจสอบ/ปลุกเซิร์ฟเวอร์ OpenThai 2.2 OCR...",
+    }));
+    try {
+      const res = await fetch("/api/slips/warmup", { cache: "no-store" });
+      if (!res.ok) {
+        setOcrHealth({
+          status: "UNREACHABLE",
+          message: `ตรวจสอบสถานะ OCR ไม่สำเร็จ (HTTP ${res.status})`,
+          httpStatus: res.status,
+        });
+        return;
+      }
+      const data = await res.json();
+      setOcrHealth({
+        status: data.status ?? (data.ready ? "READY" : "DOWN"),
+        message:
+          data.message ??
+          (data.ready
+            ? "ระบบ OpenThai 2.2 OCR พร้อมใช้งาน"
+            : "เซิร์ฟเวอร์ OCR ไม่พร้อมใช้งานชั่วคราว"),
+        httpStatus: data.httpStatus,
+        latencyMs: data.latencyMs,
+      });
+    } catch {
+      setOcrHealth({
+        status: "UNREACHABLE",
+        message: "ไม่สามารถเชื่อมต่อตรวจสอบสถานะ OCR ได้ในขณะนี้",
+      });
+    }
+  }, []);
 
   useEffect(() => {
     fetch("/api/categories")
       .then((r) => r.json())
       .then((d) => setCategories(d.categories ?? []));
-    // Quietly wake Render Free Tier OCR worker while user browses or picks slips
-    fetch("/api/slips/warmup").catch(() => {});
-  }, []);
+    // Quietly wake & check Render Free Tier OCR worker while user browses or picks slips
+    void checkOcrHealth();
+  }, [checkOcrHealth]);
 
   const loadSlips = useCallback(async () => {
     setLoading(true);
@@ -202,6 +252,7 @@ export default function SlipInboxPage() {
 
     // Parallel queue of concurrency = 2
     let cursor = 0;
+    let sawServiceError = false;
     async function worker() {
       while (cursor < files.length) {
         const idx = cursor++;
@@ -216,7 +267,7 @@ export default function SlipInboxPage() {
             method: "POST",
             body: fd,
           });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
 
           if (res.status === 201 && data.status === "QUEUED") {
             state.queued++;
@@ -224,10 +275,21 @@ export default function SlipInboxPage() {
             state.duplicates++;
           } else {
             state.failed++;
+            if (
+              res.status === 502 ||
+              res.status === 503 ||
+              res.status === 504 ||
+              data.code === "OCR_UPSTREAM_UNAVAILABLE" ||
+              data.code === "OCR_TIMEOUT" ||
+              data.code === "OCR_UNREACHABLE"
+            ) {
+              sawServiceError = true;
+            }
             state.errors.push(`${rawFile.name}: ${data.error || "อ่านไม่สำเร็จ"}`);
           }
         } catch {
           state.failed++;
+          sawServiceError = true;
           state.errors.push(`${rawFile.name}: เชื่อมต่อเซิร์ฟเวอร์ไม่ได้`);
         } finally {
           state.done++;
@@ -240,6 +302,18 @@ export default function SlipInboxPage() {
     setUploading(false);
     setTab("PENDING_REVIEW");
     await loadSlips();
+    if (sawServiceError) {
+      void checkOcrHealth();
+    } else if (state.queued > 0 || state.duplicates > 0) {
+      setOcrHealth((prev) =>
+        prev.status === "READY"
+          ? prev
+          : {
+              status: "READY",
+              message: "ระบบ OpenThai 2.2 OCR พร้อมใช้งาน",
+            }
+      );
+    }
   }
 
   async function handleConfirmOne(slipId: string) {
@@ -334,22 +408,122 @@ export default function SlipInboxPage() {
           </p>
         </div>
 
-        {tab === "PENDING_REVIEW" && slips.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Live OCR Health Pill */}
           <button
             type="button"
-            disabled={confirmingAll}
-            onClick={handleConfirmAll}
-            className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
-          >
-            {confirmingAll ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <CheckCheck className="h-4 w-4" aria-hidden="true" />
+            onClick={() => void checkOcrHealth()}
+            disabled={ocrHealth.status === "CHECKING"}
+            title={ocrHealth.message}
+            className={cn(
+              "min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:cursor-wait",
+              ocrHealth.status === "READY" &&
+                "border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/70",
+              (ocrHealth.status === "CHECKING" || ocrHealth.status === "WAKING") &&
+                "border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300",
+              (ocrHealth.status === "DOWN" || ocrHealth.status === "UNREACHABLE") &&
+                "border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100/80 dark:hover:bg-rose-950/70"
             )}
-            ยืนยันทั้งหมด ({slips.length} ใบ)
+          >
+            {ocrHealth.status === "CHECKING" || ocrHealth.status === "WAKING" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+            ) : (
+              <span
+                className={cn(
+                  "h-2 w-2 rounded-full shrink-0",
+                  ocrHealth.status === "READY" ? "bg-emerald-500" : "bg-rose-500"
+                )}
+                aria-hidden="true"
+              />
+            )}
+            <span>
+              {ocrHealth.status === "READY" && "OCR พร้อมใช้งาน"}
+              {ocrHealth.status === "CHECKING" && "กำลังเช็ก/ปลุก OCR..."}
+              {ocrHealth.status === "WAKING" && "OCR กำลังปลุกเครื่อง..."}
+              {(ocrHealth.status === "DOWN" || ocrHealth.status === "UNREACHABLE") &&
+                `OCR ขัดข้องชั่วคราว${ocrHealth.httpStatus ? ` (${ocrHealth.httpStatus})` : ""}`}
+            </span>
+            {ocrHealth.status === "READY" && typeof ocrHealth.latencyMs === "number" && (
+              <span className="text-[11px] opacity-75 tabular-nums">
+                {ocrHealth.latencyMs}ms
+              </span>
+            )}
+            <RefreshCw
+              className={cn(
+                "h-3 w-3 opacity-70 shrink-0",
+                ocrHealth.status === "CHECKING" && "animate-spin"
+              )}
+              aria-hidden="true"
+            />
           </button>
-        )}
+
+          {tab === "PENDING_REVIEW" && slips.length > 1 && (
+            <button
+              type="button"
+              disabled={confirmingAll}
+              onClick={handleConfirmAll}
+              className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
+            >
+              {confirmingAll ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <CheckCheck className="h-4 w-4" aria-hidden="true" />
+              )}
+              ยืนยันทั้งหมด ({slips.length} ใบ)
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* OCR Outage / Unreachable Callout Banner */}
+      {(ocrHealth.status === "DOWN" || ocrHealth.status === "UNREACHABLE") && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/80 dark:bg-rose-950/30 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle
+              className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div className="space-y-1 text-xs sm:text-sm">
+              <p className="font-semibold text-rose-900 dark:text-rose-200">
+                {ocrHealth.message}
+              </p>
+              <p className="text-rose-700/90 dark:text-rose-300/80 text-xs">
+                รูปสลิปของคุณไม่ได้เสีย — ปัญหาเกิดจากเซิร์ฟเวอร์ OCR ฝั่ง Render หยุดตอบสนองชั่วคราว สามารถรอแล้วกดเช็กใหม่ หรือจดรายการเองก่อนได้ครับ
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0 pl-8 sm:pl-0">
+            <button
+              type="button"
+              onClick={() => void checkOcrHealth()}
+              className="min-h-[38px] px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              เช็กอีกครั้ง
+            </button>
+            <a
+              href="https://status.render.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[38px] px-3 rounded-lg border border-rose-300 dark:border-rose-800 bg-white/80 dark:bg-slate-900 text-rose-700 dark:text-rose-300 hover:bg-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              Render Status
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+            <Link
+              href="/transactions"
+              className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+              จดรายการเอง
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* Batch Upload Zone */}
       <section
