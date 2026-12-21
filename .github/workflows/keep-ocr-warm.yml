@@ -1,0 +1,31 @@
+name: Keep Render OCR Warm (Daytime ICT)
+
+on:
+  schedule:
+    # Ping every 12 minutes during active Bangkok hours (07:00-23:59 ICT = 00:00-16:59 UTC)
+    # ~17 hours/day (~527 hours/month) stays well within Render's 750 free instance hours/month
+    # while eliminating daytime 15-45s cold-start delays and sleeping-instance 502s.
+    - cron: "*/12 0-16 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping-ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Wake or keep OpenThai 2.2 OCR service warm
+        continue-on-error: true
+        run: |
+          URL="${{ vars.OCR_HEALTH_URL }}"
+          if [ -z "$URL" ]; then
+            URL="https://money-history-ocr.onrender.com/health"
+          fi
+          for attempt in 1 2 3; do
+            CODE=$(curl -sS -o /tmp/health.out -w "%{http_code}" --max-time 45 "$URL" || echo "000")
+            echo "Attempt $attempt: HTTP $CODE -> $(cat /tmp/health.out 2>/dev/null | head -c 160)"
+            if [ "$CODE" = "200" ]; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "OCR worker did not return 200 within 3 attempts (likely Render outage); skipping without alert spam."

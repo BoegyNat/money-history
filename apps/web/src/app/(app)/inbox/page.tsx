@@ -250,6 +250,12 @@ export default function SlipInboxPage() {
     };
     setProgress({ ...state });
 
+    // If Render worker isn't confirmed READY yet, wake it via lightweight GET /health first
+    // so parallel multipart uploads don't hit a cold-starting Free Tier proxy simultaneously.
+    if (ocrHealth.status !== "READY") {
+      await checkOcrHealth();
+    }
+
     // Parallel queue of concurrency = 2
     let cursor = 0;
     let sawServiceError = false;

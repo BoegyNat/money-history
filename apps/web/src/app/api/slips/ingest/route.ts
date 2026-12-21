@@ -4,6 +4,7 @@ import { eq, or } from "drizzle-orm";
 import { db, slipInbox, transactions, type AccountType, type IngestChannel } from "@/db";
 import { getRequestUser } from "@/lib/auth";
 import { suggestCategorization } from "@/lib/categorize";
+import { postOcrParseWithAutoWake } from "@/lib/ocr-client";
 
 export const maxDuration = 60;
 
@@ -99,40 +100,36 @@ export async function POST(request: Request) {
     ).replace(/\/$/, "");
     const ocrSecret = process.env.OCR_API_SECRET ?? "dev-ocr-shared-secret";
 
-    // Forward image bytes in memory directly to OpenThai 2.2 OCR service
-    const forwardForm = new FormData();
-    forwardForm.append("file", file, file.name || "slip.jpg");
+    // Buffer image bytes strictly in RAM so we can safely retry if Render is waking up
+    const imageBytes = new Uint8Array(await file.arrayBuffer());
+    const attempt = await postOcrParseWithAutoWake({
+      ocrUrl,
+      ocrSecret,
+      imageBytes,
+      fileName: file.name || "slip.jpg",
+      mimeType: file.type || "image/jpeg",
+      totalBudgetMs: 54_000,
+    });
 
-    let ocrRes: Response;
-    try {
-      ocrRes = await fetch(`${ocrUrl}/ocr/parse`, {
-        method: "POST",
-        headers: { "X-OCR-Secret": ocrSecret },
-        body: forwardForm,
-        signal: AbortSignal.timeout(55_000),
-      });
-    } catch (err) {
-      const isTimeout =
-        err instanceof Error &&
-        (err.name === "TimeoutError" || err.name === "AbortError");
-      console.error("OCR service unreachable:", err);
-      return NextResponse.json(
-        {
-          code: isTimeout ? "OCR_TIMEOUT" : "OCR_UNREACHABLE",
-          error: isTimeout
-            ? "เซิร์ฟเวอร์ OCR กำลังปลุกเครื่องใช้เวลานานกว่าปกติ (Timeout) กรุณารอ 15–30 วินาทีแล้วลองใหม่"
-            : "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ OpenThai OCR ได้ในขณะนี้ (อาจกำลังปลุกเครื่องหรือขัดข้องชั่วคราว)",
-        },
-        { status: 503 }
-      );
-    }
+    if (!attempt.ok) {
+      if (attempt.kind === "TIMEOUT" || attempt.kind === "UNREACHABLE") {
+        console.error("OCR service unreachable:", attempt.kind, attempt.detail ?? "");
+        return NextResponse.json(
+          {
+            code: attempt.kind === "TIMEOUT" ? "OCR_TIMEOUT" : "OCR_UNREACHABLE",
+            error:
+              attempt.kind === "TIMEOUT"
+                ? "เซิร์ฟเวอร์ OCR กำลังปลุกเครื่องใช้เวลานานกว่าปกติ (Timeout) กรุณารอ 15–30 วินาทีแล้วลองใหม่"
+                : "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ OpenThai OCR ได้ในขณะนี้ (อาจกำลังปลุกเครื่องหรือขัดข้องชั่วคราว)",
+          },
+          { status: 503 }
+        );
+      }
 
-    if (!ocrRes.ok) {
-      const rawDetail = await ocrRes.text().catch(() => "");
-      const compactDetail = rawDetail.replace(/\s+/g, " ").slice(0, 240);
-      console.error("OCR service error:", ocrRes.status, compactDetail);
+      const upstreamStatus = attempt.upstreamStatus ?? 502;
+      console.error("OCR service error:", upstreamStatus, attempt.detail ?? "");
 
-      if (ocrRes.status === 401) {
+      if (upstreamStatus === 401) {
         return NextResponse.json(
           {
             code: "OCR_AUTH_MISMATCH",
@@ -144,37 +141,43 @@ export async function POST(request: Request) {
         );
       }
 
-      if (ocrRes.status === 502 || ocrRes.status === 503 || ocrRes.status === 504) {
+      if (
+        upstreamStatus === 502 ||
+        upstreamStatus === 503 ||
+        upstreamStatus === 504
+      ) {
         return NextResponse.json(
           {
             code: "OCR_UPSTREAM_UNAVAILABLE",
-            upstreamStatus: ocrRes.status,
-            error: `เซิร์ฟเวอร์ OCR (Render) ขัดข้องหรือกำลังปลุกเครื่องชั่วคราว (HTTP ${ocrRes.status}) — สลิปของคุณไม่ได้เสีย กรุณารอสักครู่แล้วลองใหม่`,
+            upstreamStatus,
+            error: `เซิร์ฟเวอร์ OCR (Render) ขัดข้องหรือกำลังปลุกเครื่องชั่วคราว (HTTP ${upstreamStatus}) — สลิปของคุณไม่ได้เสีย กรุณารอสักครู่แล้วลองใหม่`,
           },
           { status: 503 }
         );
       }
 
-      if (ocrRes.status === 400 || ocrRes.status === 413) {
+      if (upstreamStatus === 400 || upstreamStatus === 413) {
         return NextResponse.json(
           {
             code: "OCR_INVALID_IMAGE",
-            upstreamStatus: ocrRes.status,
+            upstreamStatus,
             error: "ไฟล์รูปสลิปไม่ถูกต้องหรือมีขนาดใหญ่เกินไป",
           },
-          { status: ocrRes.status }
+          { status: upstreamStatus }
         );
       }
 
       return NextResponse.json(
         {
           code: "OCR_INTERNAL_ERROR",
-          upstreamStatus: ocrRes.status,
-          error: `ระบบ OCR เกิดข้อผิดพลาดระหว่างประมวลผล (HTTP ${ocrRes.status})`,
+          upstreamStatus,
+          error: `ระบบ OCR เกิดข้อผิดพลาดระหว่างประมวลผล (HTTP ${upstreamStatus})`,
         },
         { status: 502 }
       );
     }
+
+    const ocrRes = attempt.response;
 
     const ocrData: OcrServiceResponse = await ocrRes.json();
     const parsed = ocrData.parsed;
