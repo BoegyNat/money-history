@@ -814,17 +814,40 @@ export function DashboardView({
                 <div className="flex items-center gap-3 min-w-0">
                   <span
                     className="h-9 w-9 rounded-xl text-white flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: tx.categoryColor ?? "#64748b" }}
+                    style={{
+                      backgroundColor:
+                        tx.categoryColor ??
+                        (tx.type === "TRANSFER"
+                          ? "#0284c7"
+                          : tx.type === "INCOME"
+                            ? "#10b981"
+                            : "#64748b"),
+                    }}
                     aria-hidden="true"
                   >
-                    <CategoryIcon name={tx.categoryIcon} className="h-4 w-4" />
+                    <CategoryIcon
+                      name={
+                        tx.categoryIcon ??
+                        (tx.type === "INCOME" ? "Wallet" : null)
+                      }
+                      className="h-4 w-4"
+                    />
                   </span>
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                       {tx.title}
                     </div>
                     <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
-                      <span>{tx.categoryName ?? "โอนระหว่างบัญชี"}</span>
+                      <span>
+                        {tx.categoryName ??
+                          (tx.type === "TRANSFER"
+                            ? "โอนระหว่างบัญชี"
+                            : tx.type === "INCOME"
+                              ? "รายรับ"
+                              : tx.type === "REIMBURSABLE"
+                                ? "รอเบิกบริษัท"
+                                : "ไม่ระบุหมวดหมู่")}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">{tx.txDate}</span>
                       <span

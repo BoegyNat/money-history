@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { X, Loader2, Trash2, Check } from "lucide-react";
 import { CategoryIcon } from "@/components/category-icon";
 import {
@@ -131,9 +132,25 @@ export function TransactionDrawer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
+  const activeCategories = useMemo(
+    () => categories.filter((c) => !c.isArchived),
+    [categories]
+  );
+
+  // Guard against race condition when categories finish loading after the drawer opens
+  // and the user already switched to INCOME (or REIMBURSABLE) with a single matching category.
+  useEffect(() => {
+    if (!open || editingTx || categoryId) return;
+    if (type !== "INCOME" && type !== "REIMBURSABLE") return;
+    const exactCats = activeCategories.filter((c) => c.type === type);
+    if (exactCats.length === 1) {
+      setCategoryId(exactCats[0].id);
+      setOwner(exactCats[0].defaultOwner);
+    }
+  }, [open, editingTx, type, categoryId, activeCategories]);
+
   if (!open) return null;
 
-  const activeCategories = categories.filter((c) => !c.isArchived);
   const filteredCategories =
     type === "TRANSFER"
       ? []
@@ -147,6 +164,7 @@ export function TransactionDrawer({
 
   function handleTypeSwitch(nextType: TransactionType) {
     setType(nextType);
+    setError(null);
     if (nextType === "TRANSFER") {
       setCategoryId(null);
       return;
@@ -166,6 +184,7 @@ export function TransactionDrawer({
 
   function handleSelectCategory(cat: CategoryDTO) {
     setCategoryId(cat.id);
+    setError(null);
     if (!editingTx) {
       setOwner(cat.defaultOwner);
     }
@@ -185,7 +204,7 @@ export function TransactionDrawer({
       return;
     }
 
-    if (type !== "TRANSFER" && !categoryId) {
+    if (type !== "TRANSFER" && type !== "INCOME" && !categoryId) {
       setError("กรุณาเลือกหมวดหมู่ของรายการ");
       return;
     }
@@ -357,39 +376,58 @@ export function TransactionDrawer({
                   หมวดหมู่
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  แตะเลือก 1 หมวด
+                  {type === "INCOME"
+                    ? "ไม่บังคับ (บันทึกเป็นรายรับทั่วไปได้)"
+                    : "แตะเลือก 1 หมวด"}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {filteredCategories.map((cat) => {
-                  const selected = categoryId === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => handleSelectCategory(cat)}
-                      className={cn(
-                        "min-h-[44px] flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer",
-                        selected
-                          ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-100"
-                          : "border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-700 dark:text-slate-200"
-                      )}
-                    >
-                      <span
-                        className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 text-white"
-                        style={{ backgroundColor: cat.color }}
-                        aria-hidden="true"
+              {filteredCategories.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 px-3.5 py-3 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {type === "INCOME"
+                      ? "ยังไม่มีหมวดหมู่รายรับที่เปิดใช้งาน — กดบันทึกเป็นรายรับทั่วไปได้เลย"
+                      : "ยังไม่มีหมวดหมู่ที่เปิดใช้งาน"}
+                  </span>
+                  <Link
+                    href="/settings/categories"
+                    onClick={onClose}
+                    className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline shrink-0"
+                  >
+                    จัดการหมวดหมู่
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  {filteredCategories.map((cat) => {
+                    const selected = categoryId === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => handleSelectCategory(cat)}
+                        className={cn(
+                          "min-h-[44px] flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer",
+                          selected
+                            ? "border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-100"
+                            : "border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-700 dark:text-slate-200"
+                        )}
                       >
-                        <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
-                      </span>
-                      <span className="text-xs font-medium leading-tight line-clamp-2">
-                        {cat.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span
+                          className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 text-white"
+                          style={{ backgroundColor: cat.color }}
+                          aria-hidden="true"
+                        >
+                          <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="text-xs font-medium leading-tight line-clamp-2">
+                          {cat.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 

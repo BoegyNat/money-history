@@ -613,7 +613,8 @@ export default function TransactionsPage() {
                           style={{
                             backgroundColor: isTransfer
                               ? "#0284c7"
-                              : (tx.categoryColor ?? "#64748b"),
+                              : (tx.categoryColor ??
+                                (isIncome ? "#10b981" : "#64748b")),
                           }}
                           aria-hidden="true"
                         >
@@ -621,7 +622,7 @@ export default function TransactionsPage() {
                             <ArrowLeftRight className="h-4 w-4" />
                           ) : (
                             <CategoryIcon
-                              name={tx.categoryIcon}
+                              name={tx.categoryIcon ?? (isIncome ? "Wallet" : null)}
                               className="h-4 w-4"
                             />
                           )}
@@ -647,7 +648,16 @@ export default function TransactionsPage() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            <span>{tx.categoryName ?? "โอนระหว่างบัญชี"}</span>
+                            <span>
+                              {tx.categoryName ??
+                                (isTransfer
+                                  ? "โอนระหว่างบัญชี"
+                                  : isIncome
+                                    ? "รายรับ"
+                                    : isReimbursable
+                                      ? "รอเบิกบริษัท"
+                                      : "ไม่ระบุหมวดหมู่")}
+                            </span>
                             <span aria-hidden="true">·</span>
                             <span className="tabular-nums">
                               {tx.txTime.slice(0, 5)}

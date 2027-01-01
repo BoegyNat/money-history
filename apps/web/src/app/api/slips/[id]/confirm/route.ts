@@ -100,13 +100,13 @@ export async function POST(
         : slip.suggestedCategoryId;
 
     let categoryName = "";
-    if (finalType !== "TRANSFER") {
-      if (!finalCategoryId) {
-        return NextResponse.json(
-          { error: "กรุณาเลือกหมวดหมู่ก่อนกดยืนยัน" },
-          { status: 400 }
-        );
-      }
+    if (finalType !== "TRANSFER" && finalType !== "INCOME" && !finalCategoryId) {
+      return NextResponse.json(
+        { error: "กรุณาเลือกหมวดหมู่ก่อนกดยืนยัน" },
+        { status: 400 }
+      );
+    }
+    if (finalType !== "TRANSFER" && finalCategoryId) {
       const catRows = await db
         .select()
         .from(categories)
@@ -126,7 +126,11 @@ export async function POST(
       finalNote ||
       slip.parsedReceiver ||
       categoryName ||
-      "รายการจากสลิป";
+      (finalType === "INCOME"
+        ? "รายรับ"
+        : finalType === "TRANSFER"
+          ? "โอนระหว่างบัญชี"
+          : "รายการจากสลิป");
 
     const finalOwner = overrides.owner ?? slip.suggestedOwner ?? authUser.ownerCode;
     const finalAccount = overrides.account ?? slip.parsedBank ?? "SCB";
@@ -141,7 +145,7 @@ export async function POST(
           txTime: finalTime,
           title: finalTitle,
           note: finalNote,
-          categoryId: finalType === "TRANSFER" ? null : finalCategoryId,
+          categoryId: finalType === "TRANSFER" ? null : (finalCategoryId ?? null),
           owner: finalOwner,
           account: finalAccount,
           refId: slip.refId,

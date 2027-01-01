@@ -217,7 +217,11 @@ export async function POST(request: Request) {
     } else if (!resolvedTitle) {
       resolvedTitle =
         data.note ||
-        (resolvedType === "TRANSFER" ? "โอนระหว่างบัญชี" : "รายการทั่วไป");
+        (resolvedType === "TRANSFER"
+          ? "โอนระหว่างบัญชี"
+          : resolvedType === "INCOME"
+            ? "รายรับ"
+            : "รายการทั่วไป");
     }
 
     const reimbursementStatus =

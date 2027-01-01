@@ -334,7 +334,7 @@ export default function SlipInboxPage() {
       }));
       return;
     }
-    if (draft.type !== "TRANSFER" && !draft.categoryId) {
+    if (draft.type !== "TRANSFER" && draft.type !== "INCOME" && !draft.categoryId) {
       setRowError((prev) => ({
         ...prev,
         [slipId]: "กรุณาเลือกหมวดหมู่ก่อนยืนยัน",
@@ -354,7 +354,8 @@ export default function SlipInboxPage() {
           txTime: draft.txTime,
           title: draft.title.trim(),
           note: draft.note.trim(),
-          categoryId: draft.type === "TRANSFER" ? null : draft.categoryId,
+          categoryId:
+            draft.type === "TRANSFER" ? null : draft.categoryId || null,
           owner: draft.owner,
           account: draft.account,
         }),
@@ -831,11 +832,29 @@ export default function SlipInboxPage() {
                         </label>
                         <select
                           value={draft.type}
-                          onChange={(e) =>
-                            updateDraft(slip.id, {
-                              type: e.target.value as TransactionType,
-                            })
-                          }
+                          onChange={(e) => {
+                            const nextType = e.target.value as TransactionType;
+                            const patch: Partial<SlipDraft> = { type: nextType };
+                            if (nextType === "TRANSFER") {
+                              patch.categoryId = "";
+                            } else {
+                              const exactCats = categories.filter(
+                                (c) => !c.isArchived && c.type === nextType
+                              );
+                              if (exactCats.length === 1) {
+                                patch.categoryId = exactCats[0].id;
+                              } else {
+                                const stillValid = categories.some(
+                                  (c) =>
+                                    c.id === draft.categoryId &&
+                                    !c.isArchived &&
+                                    c.type === nextType
+                                );
+                                if (!stillValid) patch.categoryId = "";
+                              }
+                            }
+                            updateDraft(slip.id, patch);
+                          }}
                           className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
                         >
                           {TRANSACTION_TYPE_OPTIONS.map((t) => (
@@ -878,7 +897,11 @@ export default function SlipInboxPage() {
                             }
                             className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
                           >
-                            <option value="">-- เลือกหมวดหมู่ --</option>
+                            <option value="">
+                              {draft.type === "INCOME"
+                                ? "-- ไม่ระบุ (รายรับทั่วไป) --"
+                                : "-- เลือกหมวดหมู่ --"}
+                            </option>
                             {categories.map((c) => (
                               <option key={c.id} value={c.id}>
                                 {c.name}

@@ -35,8 +35,9 @@ export async function POST(request: Request) {
   for (const slip of pendingSlips) {
     const amt = slip.parsedAmount ? Number(slip.parsedAmount) : 0;
     const isTransfer = slip.suggestedType === "TRANSFER";
+    const isIncome = slip.suggestedType === "INCOME";
 
-    if (!amt || amt <= 0 || (!isTransfer && !slip.suggestedCategoryId)) {
+    if (!amt || amt <= 0 || (!isTransfer && !isIncome && !slip.suggestedCategoryId)) {
       skippedCount++;
       continue;
     }
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
       slip.parsedNote?.trim() ||
       slip.parsedReceiver?.trim() ||
       cat?.name ||
-      "รายการจากสลิป";
+      (isIncome ? "รายรับ" : isTransfer ? "โอนระหว่างบัญชี" : "รายการจากสลิป");
 
     try {
       await db.transaction(async (tx) => {
